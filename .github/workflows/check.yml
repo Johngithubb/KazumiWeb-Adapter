@@ -1,0 +1,34 @@
+name: Offline checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B check.py
+      - run: docker compose --env-file .env.example config --quiet
+      - name: Start a clean container without publishing ports
+        run: |
+          export MEDIA_DIR="$(mktemp -d)"
+          chmod 755 "$MEDIA_DIR"
+          docker compose --env-file .env.example run -d --no-deps --name mira-smoke direct
+          for i in {1..20}; do
+            if docker exec mira-smoke python -B -c '
+          import hashlib, json, urllib.request
+          def get(path):
+              return urllib.request.urlopen("http://127.0.0.1:8336"+path, timeout=3).read()
+          assert json.loads(get("/healthz"))["ok"]
+          script=get("/jstv/index.js")
+          assert b"192.168.50.20" in script
+          assert hashlib.md5(script).hexdigest().encode()==get("/jstv/index.js.md5")
+          '; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs mira-smoke
+          exit 1
